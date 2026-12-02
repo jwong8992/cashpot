@@ -374,8 +374,8 @@ const CP = (() => {
     L.push('CASH POT · '+d.label+' · '+fmtDate(date));
     L.push('Operator: '+op+(ver > 1 ? ' · update '+ver : ''));
     L.push('');
-    L.push('PLAYS');
-    for (const p of sorted){ let s = p.n+': '+p.b; if (p.m) s += ' · Mega '+p.m; if (p.s) s += ' · Monsta '+p.s; L.push(s); }
+    L.push('PLAYS (with the time entered)');
+    for (const p of sorted){ let s = p.n+': '+p.b; if (p.m) s += ' · Mega '+p.m; if (p.s) s += ' · Monsta '+p.s; if (p.t) s += ' · '+p.t; L.push(s); }
     L.push('');
     L.push('BY NUMBER (plays each)');
     L.push(byNumber(plays).map(r => '#'+r.n+' ×'+r.count).join('  '));

@@ -101,6 +101,8 @@ p{margin:0 0 12px;color:var(--ink2);max-width:62ch}
 .op .n{font-weight:600}
 .op .c{color:var(--ink2);font-size:13px}
 .op .m{font-variant-numeric:tabular-nums;font-weight:600}
+button.op{width:100%;text-align:left}
+button.op .n::after{content:" ›";color:var(--ink3);font-weight:400}
 .card .sum{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums;margin-block:0 10px}
 .card .sum b{color:var(--ink);font-weight:600}
 .card .sum .g{font-family:"Barlow Condensed",sans-serif;font-size:20px;color:var(--ink);font-weight:700}
@@ -192,6 +194,7 @@ pre.msg{white-space:pre-wrap;word-break:break-word;background:var(--surface2);bo
     </div>
     <div class="daytot" id="daytot"></div>
     <div id="draws"></div>
+    <p class="note" style="margin-block:0 10px">Tap an operator in a draw to see the plays and the time each one was entered.</p>
     <div class="row"><button class="btn ghost" id="btn-saved">Saved days</button></div>
     <p class="note">Every day stays saved on this phone. Nothing resets at the end of the day.</p>
   </section>
@@ -200,7 +203,7 @@ pre.msg{white-space:pre-wrap;word-break:break-word;background:var(--surface2);bo
   <section id="view-paste" hidden>
     <h2>Paste reports</h2>
     <p>Copy the operator's WhatsApp message and paste it here. Several messages at once are fine. A report pasted twice replaces the earlier one, it never double counts.</p>
-    <textarea id="paste" placeholder="CASH POT · 8:30 AM · Wed 16 Sep 2026&#10;Operator: Marlon&#10;&#10;PLAYS&#10;7: 100 · Mega 30 · Monsta 20&#10;..."></textarea>
+    <textarea id="paste" placeholder="CASH POT · 8:30 AM · Wed 16 Sep 2026&#10;Operator: Marlon&#10;&#10;PLAYS (with the time entered)&#10;7: 100 · Mega 30 · Monsta 20 · 08:12&#10;..."></textarea>
     <div class="row" style="margin-top:10px">
       <button class="btn primary" id="btn-import">Import</button>
       <button class="btn ghost" id="btn-paste-clear">Clear box</button>
@@ -302,7 +305,11 @@ const CO = (() => {
   const SEP = '\\s*[·•\\-|]\\s*';
   const HEAD_RE = new RegExp('CASH POT'+SEP+'(\\d{1,2}):(\\d{2})\\s*([AP]M)'+SEP+'([A-Za-z]{3})\\s+(\\d{1,2})\\s+([A-Za-z]{3})\\s+(\\d{4})', 'i');
   const OP_RE = new RegExp('^\\s*Operator:\\s*(.+?)\\s*(?:'+SEP+'update\\s*(\\d+))?\\s*$', 'i');
-  const PLAY_RE = new RegExp('^\\s*(\\d{1,2})\\s*:\\s*\\$?([\\d,]+)(?:'+SEP+'Mega\\s*\\$?([\\d,]+))?(?:'+SEP+'Monsta\\s*\\$?([\\d,]+))?\\s*$', 'i');
+  /* a play line; since Dec 2026 it may end with the time the operator entered it: "7: 100 · Mega 30 · 15:24" */
+  const PLAY_RE = new RegExp('^\\s*(\\d{1,2})\\s*:\\s*\\$?([\\d,]+)(?:'+SEP+'Mega\\s*\\$?([\\d,]+))?(?:'+SEP+'Monsta\\s*\\$?([\\d,]+))?(?:'+SEP+'(\\d{1,2}):(\\d{2}))?\\s*$', 'i');
+  const playTime = (h, m) => (h !== undefined && +h < 24 && +m < 60) ? pad(+h)+':'+m : '';
+  const hasTimes = plays => plays.some(p => p.t);
+  const byNumTime = plays => [...plays].sort((a,b) => a.n - b.n || (a.t||'').localeCompare(b.t||''));
   function keyFromTime(h, m, ap){ h = h % 12 + (ap.toUpperCase() === 'PM' ? 12 : 0); const d = DRAWS.find(x => x.h === h && x.m === m); return d ? d.key : null; }
   function parseReports(text){
     const lines = String(text || '').replace(/\r/g,'').split('\n');
@@ -321,13 +328,13 @@ const CO = (() => {
       for (let i = h.i + 1; i < end; i++){
         const l = lines[i];
         const om = OP_RE.exec(l); if (om && !op){ op = om[1]; ver = om[2] ? +om[2] : 1; continue; }
-        if (/^\s*PLAYS\s*$/i.test(l)){ inPlays = true; sawMarker = true; continue; }
+        if (/^\s*PLAYS\s*(\(.*\))?\s*$/i.test(l)){ inPlays = true; sawMarker = true; continue; }
         if (/^\s*BY NUMBER/i.test(l)){ inPlays = false; continue; }
         const dp = /^\s*Plays:\s*(\d+)/i.exec(l); if (dp){ declaredPlays = +dp[1]; inPlays = false; continue; }
         const dt = /^\s*TOTAL:\s*\$?([\d,]+)/i.exec(l); if (dt){ declaredTotal = num(dt[1]); continue; }
         if (inPlays || !sawMarker){
           const pm = PLAY_RE.exec(l);
-          if (pm){ const n = +pm[1]; if (n >= 1 && n <= 36) plays.push({n, b:num(pm[2]), m:num(pm[3]||0), s:num(pm[4]||0)}); }
+          if (pm){ const n = +pm[1]; if (n >= 1 && n <= 36){ const p = {n, b:num(pm[2]), m:num(pm[3]||0), s:num(pm[4]||0)}; const t = playTime(pm[5], pm[6]); if (t) p.t = t; plays.push(p); } }
         }
       }
       if (!op){ errors.push('Report for '+byKey(key).label+' '+fmtDate(date)+' has no Operator line, skipped.'); return; }
@@ -440,8 +447,8 @@ const CO = (() => {
     return {op: mine.length ? mine[0].op.trim() : '', draws, days:[...days.values()], tot, pending};
   }
   function toCSV(reports, results, rates){
-    const rows = [['date','draw','operator','number','base','mega','monsta','won']];
-    for (const r of Object.values(reports)){ const res = results[r.date+'_'+r.key] || null; for (const p of r.plays) rows.push([r.date, byKey(r.key).label, r.op, p.n, p.b, p.m, p.s, playWin(p, res, rates).total]); }
+    const rows = [['date','draw','operator','number','base','mega','monsta','won','time']];
+    for (const r of Object.values(reports)){ const res = results[r.date+'_'+r.key] || null; for (const p of r.plays) rows.push([r.date, byKey(r.key).label, r.op, p.n, p.b, p.m, p.s, playWin(p, res, rates).total, p.t || '']); }
     return rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? '"'+String(v).replace(/"/g,'""')+'"' : v).join(',')).join('\n');
   }
   const EXAMPLE = (date) => [
@@ -453,7 +460,7 @@ const CO = (() => {
     'CASH POT · 8:30 AM · '+fmtDate(date), 'Operator: Keisha (example)', '', 'PLAYS',
     '7: 50 · Mega 20','9: 100','13: 100 · Mega 50 · Monsta 50','25: 20','36: 100 · Mega 100 · Monsta 100','', 'Plays: 5','TOTAL: $690'
   ].join('\n');
-  return {DRAWS, RATE, dateKey, byKey, shiftDate, fmtDate, fmtMonth, shiftMonth, fmt, pad, parseReports, reportId, totals, byNumber, playWin, winners, resultText, weekStart, weekEnd, payOf, fmtPay, fmtRange, summarize, opMessage, opList, opDetail, money, toCSV, EXAMPLE};
+  return {DRAWS, RATE, dateKey, byKey, shiftDate, fmtDate, fmtMonth, shiftMonth, fmt, pad, parseReports, hasTimes, byNumTime, reportId, totals, byNumber, playWin, winners, resultText, weekStart, weekEnd, payOf, fmtPay, fmtRange, summarize, opMessage, opList, opDetail, money, toCSV, EXAMPLE};
 })();
 </script>
 
@@ -503,7 +510,7 @@ const CO = (() => {
       let html = '<div class="head"><div class="t">'+d.label+(reps.length ? '<small>'+reps.length+' report'+(reps.length>1?'s':'')+'</small>' : '')+'</div>'
         + '<span class="pill '+(res ? 'done' : reps.length ? 'some' : 'none')+'">'+(res ? 'result in' : reps.length ? 'waiting result' : 'no reports')+'</span></div>';
       if (reps.length){
-        html += '<div class="ops">'+reps.map(r => { const rt = CO.totals(r.plays); return '<div class="op"><span class="n">'+esc(r.op)+(r.ver > 1 ? ' <span class="c">v'+r.ver+'</span>' : '')+'</span><span class="c">'+rt.count+' plays</span><span class="m">$'+CO.fmt(rt.all)+'</span></div>'; }).join('')+'</div>';
+        html += '<div class="ops">'+reps.map((r, i) => { const rt = CO.totals(r.plays); return '<button class="op" data-act="plays" data-key="'+d.key+'" data-i="'+i+'"><span class="n">'+esc(r.op)+(r.ver > 1 ? ' <span class="c">v'+r.ver+'</span>' : '')+'</span><span class="c">'+rt.count+' plays</span><span class="m">$'+CO.fmt(rt.all)+'</span></button>'; }).join('')+'</div>';
         html += '<div class="sum"><span>Base <b>'+CO.fmt(t.b)+'</b></span><span>Mega <b>'+CO.fmt(t.m)+'</b></span><span>Monsta <b>'+CO.fmt(t.s)+'</b></span><span class="g">$'+CO.fmt(t.all)+'</span></div>';
       } else {
         html += '<p class="note" style="margin:0 0 10px">Nothing pasted for this draw yet.</p>';
@@ -513,7 +520,7 @@ const CO = (() => {
         const ws = CO.winners(reps, res, S.rates); const tot = ws.reduce((a,w) => a + w.pay, 0); dayWon += tot;
         const cpb = i => '<button class="btn sm" data-act="copyres" data-key="'+d.key+'" data-i="'+i+'">Copy</button>';
         html += '<div class="wins">'+ws.map((w, i) => w.hits.length
-          ? '<div class="win cp"><span>'+esc(w.op)+'<small>'+w.hits.map(h => '#'+h.p.n+' '+h.p.b+(h.p.m?'/'+h.p.m:'')+(h.p.s?'/'+h.p.s:'')+' → $'+CO.fmt(h.w.total)).join(' · ')+'</small></span><b>$'+CO.fmt(w.pay)+'</b>'+cpb(i)+'</div>'
+          ? '<div class="win cp"><span>'+esc(w.op)+'<small>'+w.hits.map(h => '#'+h.p.n+' '+h.p.b+(h.p.m?'/'+h.p.m:'')+(h.p.s?'/'+h.p.s:'')+(h.p.t?' at '+h.p.t:'')+' → $'+CO.fmt(h.w.total)).join(' · ')+'</small></span><b>$'+CO.fmt(w.pay)+'</b>'+cpb(i)+'</div>'
           : '<div class="win none cp"><span>'+esc(w.op)+'</span><b>no winners</b>'+cpb(i)+'</div>').join('')
           + (reps.length ? '<div class="win total"><span>Total won this draw</span><b>$'+CO.fmt(tot)+'</b></div>' : '')+'</div>';
       }
@@ -531,6 +538,7 @@ const CO = (() => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     const key = b.dataset.key, act = b.dataset.act;
     if (act === 'bynum') openByNumber(S.sel, key);
+    if (act === 'plays'){ const r = reportsFor(S.sel, key)[+b.dataset.i]; if (r) openPlays(r); }
     if (act === 'result') openResult(S.sel, key);
     if (act === 'copyres'){ const r = reportsFor(S.sel, key)[+b.dataset.i], res = resFor(S.sel, key); if (r && res) copyText(CO.resultText(S.sel, key, res, r, S.rates)); }
     if (act === 'delreps'){
@@ -553,7 +561,23 @@ const CO = (() => {
     let html = '<h2>'+CO.byKey(key).label+' · by number</h2><p>Every operator added together. One line is one ticket to buy.</p><div class="tablewrap"><table><tr><th>#</th><th>Plays</th><th>Base</th><th>Mega</th><th>Monsta</th><th>Total</th></tr>';
     for (const r of rows) html += '<tr'+(res && res.n === r.n ? ' class="hot"' : '')+'><td><b>'+r.n+'</b></td><td>'+r.count+'</td><td>'+CO.fmt(r.b)+'</td><td>'+(r.m?CO.fmt(r.m):'')+'</td><td>'+(r.s?CO.fmt(r.s):'')+'</td><td>'+CO.fmt(r.all)+'</td></tr>';
     html += '<tr class="tot"><td>All</td><td>'+t.count+'</td><td>'+CO.fmt(t.b)+'</td><td>'+CO.fmt(t.m)+'</td><td>'+CO.fmt(t.s)+'</td><td>'+CO.fmt(t.all)+'</td></tr></table></div>';
-    html += '<h3>Per operator</h3>'+reps.map(r => '<details style="margin-bottom:6px"><summary style="cursor:pointer;font-weight:600">'+esc(r.op)+' · '+r.plays.length+' plays · $'+CO.fmt(CO.totals(r.plays).all)+'</summary><div class="tablewrap" style="margin-top:6px"><table>'+[...r.plays].sort((a,b)=>a.n-b.n).map(p => '<tr><td>#'+p.n+'</td><td>'+p.b+'</td><td>'+(p.m||'')+'</td><td>'+(p.s||'')+'</td></tr>').join('')+'</table></div></details>').join('');
+    html += '<h3>Per operator</h3>'+reps.map(r => '<details style="margin-bottom:6px"><summary style="cursor:pointer;font-weight:600">'+esc(r.op)+' · '+r.plays.length+' plays · $'+CO.fmt(CO.totals(r.plays).all)+'</summary><div style="margin-top:6px">'+playsTable(r, res)+'</div></details>').join('');
+    html += '<div class="row" style="margin-top:12px"><button class="btn ghost" id="sh-close">Close</button></div>';
+    openSheet(html); $('sh-close').addEventListener('click', closeSheet);
+  }
+  /* one operator's plays in one draw, each with the time the operator entered it */
+  const NO_TIMES = 'This report has no times. It came from the app before the update: the operator needs to reload the page once.';
+  function playsTable(r, res){
+    return '<div class="tablewrap"><table><tr><th>#</th><th>Base</th><th>Mega</th><th>Monsta</th><th>Time</th></tr>'
+      + CO.byNumTime(r.plays).map(p => '<tr'+(res && res.n === p.n ? ' class="hot"' : '')+'><td><b>'+p.n+'</b></td><td>'+CO.fmt(p.b)+'</td><td>'+(p.m ? CO.fmt(p.m) : '')+'</td><td>'+(p.s ? CO.fmt(p.s) : '')+'</td><td>'+(p.t || '—')+'</td></tr>').join('')
+      + '</table></div>';
+  }
+  function openPlays(r){
+    const t = CO.totals(r.plays), res = resFor(r.date, r.key);
+    let html = '<h2>'+esc(r.op)+' · '+CO.byKey(r.key).label+'</h2><p>'+CO.fmtDate(r.date)+' · '+t.count+' play'+(t.count === 1 ? '' : 's')+' · $'+CO.fmt(t.all)+'</p>';
+    html += '<p class="note" style="margin-block:0 8px">'+(CO.hasTimes(r.plays) ? 'Time is when the operator entered the play, as it shows on the operator\'s phone.' : NO_TIMES)+'</p>';
+    html += playsTable(r, res);
+    if (res) html += '<p class="note">Result '+res.n+(r.plays.some(p => p.n === res.n) ? ': the winning plays are marked.' : ': no winning play here.')+'</p>';
     html += '<div class="row" style="margin-top:12px"><button class="btn ghost" id="sh-close">Close</button></div>';
     openSheet(html); $('sh-close').addEventListener('click', closeSheet);
   }
@@ -599,7 +623,7 @@ const CO = (() => {
       S.reports[id] = {op:r.op, date:r.date, key:r.key, ver:r.ver, plays:r.plays, importedAt:new Date().toISOString()};
       const t = CO.totals(r.plays);
       const label = esc(r.op)+' · '+CO.byKey(r.key).label+' · '+CO.fmtDate(r.date)+' · '+t.count+' plays · $'+CO.fmt(t.all);
-      out.push('<div class="oc'+(r.warn.length ? ' warn' : '')+'">'+(same ? 'Already had: ' : prev ? 'Replaced: ' : 'Imported: ')+label+(r.warn.length ? '<br>Check: '+esc(r.warn.join('; ')) : '')+'</div>');
+      out.push('<div class="oc'+(r.warn.length ? ' warn' : '')+'">'+(same ? 'Already had: ' : prev ? 'Replaced: ' : 'Imported: ')+label+(r.warn.length ? '<br>Check: '+esc(r.warn.join('; ')) : '')+(r.plays.length && !CO.hasTimes(r.plays) ? '<br>'+NO_TIMES : '')+'</div>');
       if (!S.sel || reports.length === 1) S.sel = r.date;
     }
     for (const e of errors) out.push('<div class="oc err">'+esc(e)+'</div>');
@@ -636,6 +660,8 @@ const CO = (() => {
   });
   $('one-wrap').addEventListener('click', e => {
     if (e.target.closest('#one-copy') && totRange && S.op){ const text = CO.opMessage(S.reports, S.results, S.rates, S.op, totRange.from, totRange.to); if (text) copyText(text); return; }
+    const pb = e.target.closest('button[data-act=plays]');
+    if (pb){ const r = S.reports[CO.reportId(S.op, pb.dataset.date, pb.dataset.key)]; if (r) openPlays(r); return; }
     const tr = e.target.closest('tr[data-date]'); if (!tr) return;
     S.sel = tr.dataset.date; S.period = 'day'; save(); render(); window.scrollTo(0,0);
   });
@@ -654,10 +680,11 @@ const CO = (() => {
         if (w.res){
           html += '<div class="result"><span class="big num">'+w.res.n+'</span><span class="ball '+(w.res.gold?'gold':'white')+'"><i></i>Mega '+(w.res.gold?'GOLD':'white')+'</span><span class="ball '+(w.res.red?'red':'white')+'"><i></i>Monsta '+(w.res.red?'RED':'white')+'</span></div>';
           html += '<div class="wins">'+(w.hits.length
-            ? w.hits.map(h => '<div class="win"><span>#'+h.p.n+' '+h.p.b+(h.p.m?'/'+h.p.m:'')+(h.p.s?'/'+h.p.s:'')+'</span><b>$'+CO.fmt(h.w)+'</b></div>').join('')
+            ? w.hits.map(h => '<div class="win"><span>#'+h.p.n+' '+h.p.b+(h.p.m?'/'+h.p.m:'')+(h.p.s?'/'+h.p.s:'')+(h.p.t?' at '+h.p.t:'')+'</span><b>$'+CO.fmt(h.w)+'</b></div>').join('')
               + (w.hits.length > 1 ? '<div class="win total"><span>Won this draw</span><b>$'+CO.fmt(w.won)+'</b></div>' : '')
             : '<div class="win none"><span>This draw</span><b>no winners</b></div>')+'</div>';
         }
+        html += '<div class="acts"><button class="btn sm" data-act="plays" data-date="'+w.date+'" data-key="'+w.key+'">Plays and times</button></div>';
         html += '</div>';
       }
     } else {
