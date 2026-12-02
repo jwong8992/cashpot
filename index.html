@@ -119,6 +119,8 @@ p{margin:0 0 12px;color:var(--ink2);max-width:60ch}
 .cell .cnt{position:absolute;top:3px;right:4px;font-size:10px;font-weight:700;color:var(--ink2)}
 .cell:active{transform:scale(.96)}
 .cell[disabled]{opacity:.65}
+.cell.full{background:var(--red-soft);border-color:var(--red)}
+.cell.full .amt{color:var(--red-ink);letter-spacing:.06em}
 
 /* play list */
 .list{margin-block:14px 0}
@@ -168,6 +170,8 @@ p{margin:0 0 12px;color:var(--ink2);max-width:60ch}
 .chips input{flex:1.2 1 0;min-width:0;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--surface);padding:0 8px;font-size:16px;text-align:center;font-variant-numeric:tabular-nums}
 .warns{display:flex;flex-direction:column;gap:6px;margin-block:4px 12px}
 .warn{background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn-line);border-radius:8px;padding:8px 10px;font-size:14px;font-weight:500}
+.warn.stop{background:var(--red-soft);color:var(--red-ink);border-color:var(--red);font-weight:600}
+#btn-add[disabled]{opacity:.45}
 .sheet .sum{display:flex;justify-content:space-between;align-items:center;margin-block:0 10px;font-size:15px;color:var(--ink2)}
 .sheet .sum b{font-family:"Barlow Condensed",sans-serif;font-size:24px;color:var(--ink);font-variant-numeric:tabular-nums}
 
@@ -209,6 +213,7 @@ p{margin:0 0 12px;color:var(--ink2);max-width:60ch}
     </div>
     <p class="note">Reports go to the owner on WhatsApp at +1 876 810 1962.</p>
     <p class="note">Plays close 5 minutes before each draw. The app then moves to the next draw by itself.</p>
+    <p class="note">The most on one number in a draw: $1,500 Base, $500 Mega, $500 Monsta. The app stops a play that goes over.</p>
     <div class="row">
       <button class="btn primary" id="btn-start">Start collecting</button>
     </div>
@@ -294,6 +299,7 @@ const CP = (() => {
     'Bad girl','White woman','Black man','Fresh water','John crow','White man','Big fire','Fowl','Parson','Fish',
     'Lizard','Gold','Big house','Baby','Goat','Old woman'];
   const MIN = 10, MAX = 500;
+  const LIMIT = {b:1500, m:500, s:500};
   const pad = n => String(n).padStart(2,'0');
   const dateKey = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
   const byKey = key => DRAWS.find(d => d.key === key);
@@ -312,7 +318,7 @@ const CP = (() => {
     const w = [];
     if (!(p.b > 0)) w.push('Pick a base amount first.');
     if (p.b > 0 && p.b < MIN) w.push('Base $'+p.b+' is below the $'+MIN+' minimum.');
-    if (p.b > MAX) w.push('Base $'+p.b+' is above the $'+MAX+' maximum per number.');
+    if (p.b > MAX) w.push('Base $'+p.b+' is above the $'+MAX+' maximum for one play.');
     if (p.m > 0 && p.m < MIN) w.push('Mega $'+p.m+' is below the $'+MIN+' minimum.');
     if (p.b > 0 && p.m > p.b) w.push('Mega $'+p.m+' is more than the base $'+p.b+'. The terminal will refuse it.');
     if (p.s > 0 && !(p.m > 0)) w.push('Monsta needs a Mega bet on the same number.');
@@ -320,6 +326,20 @@ const CP = (() => {
     if (p.m > 0 && p.s > p.m) w.push('Monsta $'+p.s+' is more than the Mega $'+p.m+'. The terminal will refuse it.');
     return w;
   }
+  /* the owner's hard limit: the most money on ONE number in ONE draw, on this operator's phone */
+  function onNumber(plays, n){ const h = {b:0, m:0, s:0}; for (const q of plays) if (q.n === n){ h.b += q.b; h.m += q.m; h.s += q.s; } return h; }
+  function overLimit(plays, p){
+    const have = onNumber(plays, p.n), out = [];
+    for (const [k, name] of [['b','Base'],['m','Mega'],['s','Monsta']]){
+      const lim = LIMIT[k], room = Math.max(0, lim - have[k]);
+      if (!(p[k] > room)) continue;
+      if (!have[k]) out.push(name+' $'+fmt(p[k])+' is over the limit. The most on one number in a draw is $'+fmt(lim)+'.');
+      else if (!room) out.push('Number '+p.n+' is full on '+name+' for this draw (limit $'+fmt(lim)+').');
+      else out.push('Number '+p.n+' already has '+name+' $'+fmt(have[k])+' in this draw. Only $'+fmt(room)+' more fits (limit $'+fmt(lim)+').');
+    }
+    return out;
+  }
+  function isFull(plays, n){ return onNumber(plays, n).b >= LIMIT.b; }
   function totals(plays){
     const t = {count: plays.length, b:0, m:0, s:0, all:0};
     for (const p of plays){ t.b += p.b; t.m += p.m; t.s += p.s; }
@@ -370,7 +390,7 @@ const CP = (() => {
   const EXAMPLE = [[1,100,30,20],[2,100,30,20],[3,100,0,0],[4,100,30,20],[7,100,30,20],[7,100,30,30],[8,100,30,20],[8,100,30,25],
     [10,50,50,50],[12,50,50,50],[15,50,50,50],[17,50,50,50],[18,100,30,20],[20,100,30,20],[21,100,50,50],[21,50,0,0],
     [22,50,50,50],[27,50,50,50],[28,100,30,20],[28,50,50,50],[29,50,50,50],[30,100,30,30]];
-  return {DRAWS, MEANINGS, MIN, MAX, dateKey, byKey, drawTime, closesAt, isClosed, nextDraw, drawAfter, shiftDate, validate, totals, byNumber, fmt, fmtDate, hash, encode, decode, buildReport, EXAMPLE, pad};
+  return {DRAWS, MEANINGS, MIN, MAX, LIMIT, onNumber, overLimit, isFull, dateKey, byKey, drawTime, closesAt, isClosed, nextDraw, drawAfter, shiftDate, validate, totals, byNumber, fmt, fmtDate, hash, encode, decode, buildReport, EXAMPLE, pad};
 })();
 </script>
 
@@ -458,11 +478,11 @@ const CP = (() => {
     const d = cur(), g = $('grid'); g.innerHTML = '';
     const rows = new Map(); for (const r of CP.byNumber(d.plays)) rows.set(r.n, r);
     for (let n = 1; n <= 36; n++){
-      const r = rows.get(n);
+      const r = rows.get(n), full = CP.isFull(d.plays, n);
       const c = document.createElement('button');
-      c.className = 'cell' + (r ? ' has' : ''); c.setAttribute('aria-label', 'Number '+n+' '+CP.MEANINGS[n]);
+      c.className = 'cell' + (r ? ' has' : '') + (full ? ' full' : ''); c.setAttribute('aria-label', 'Number '+n+' '+CP.MEANINGS[n]+(full ? ', full for this draw' : ''));
       if (d.sent) c.disabled = true;
-      c.innerHTML = '<span class="big">'+n+'</span><span class="amt">'+(r ? CP.fmt(r.b) : '')+'</span><span class="dots">'+(r && r.m ? '<i class="m"></i>' : '')+(r && r.s ? '<i class="s"></i>' : '')+'</span>' + (r && r.count > 1 ? '<span class="cnt">×'+r.count+'</span>' : '');
+      c.innerHTML = '<span class="big">'+n+'</span><span class="amt">'+(full ? 'FULL' : r ? CP.fmt(r.b) : '')+'</span><span class="dots">'+(r && r.m ? '<i class="m"></i>' : '')+(r && r.s ? '<i class="s"></i>' : '')+'</span>' + (r && r.count > 1 ? '<span class="cnt">×'+r.count+'</span>' : '');
       c.addEventListener('click', () => openSheet(n));
       g.appendChild(c);
     }
@@ -496,6 +516,7 @@ const CP = (() => {
   const CHIPS = {b:[20,30,50,100], m:[0,20,30,50], s:[0,20,30,50]};
   function openSheet(n){
     if (cur().sent) return;
+    if (CP.isFull(cur().plays, n)){ toast('Number '+n+' is full for this draw. Limit $'+CP.fmt(CP.LIMIT.b)+'.'); return; }
     sheetPlay = {n, b:0, m:0, s:0};
     $('sheet-num').textContent = n; $('sheet-mean').textContent = CP.MEANINGS[n];
     for (const k of ['b','m','s']) buildChips(k);
@@ -522,13 +543,15 @@ const CP = (() => {
       const inp = $('other-'+k);
       if (fill){ inp.value = CHIPS[k].includes(sheetPlay[k]) ? '' : (sheetPlay[k] || ''); }
     }
-    const w = CP.validate(sheetPlay);
-    $('warns').innerHTML = w.map(x => '<div class="warn">'+esc(x)+'</div>').join('');
+    const stop = CP.overLimit(cur().plays, sheetPlay), w = CP.validate(sheetPlay);
+    $('warns').innerHTML = stop.map(x => '<div class="warn stop">'+esc(x)+'</div>').join('') + w.map(x => '<div class="warn">'+esc(x)+'</div>').join('');
+    $('btn-add').disabled = stop.length > 0;
     $('sheet-total').textContent = '$'+CP.fmt(sheetPlay.b + sheetPlay.m + sheetPlay.s);
   }
   function addPlay(){
     if (!sheetPlay || !(sheetPlay.b > 0)){ renderSheet(); return; }
     const d = cur();
+    if (CP.overLimit(d.plays, sheetPlay).length){ renderSheet(false); toast('Over the limit. Lower the amount.'); return; }
     d.plays.push({n:sheetPlay.n, b:sheetPlay.b, m:sheetPlay.m, s:sheetPlay.s, t:timeStr(now())});
     save();
     toast('Added #'+sheetPlay.n+' · $'+sheetPlay.b+(sheetPlay.m ? ' · M'+sheetPlay.m : '')+(sheetPlay.s ? ' · S'+sheetPlay.s : ''));
@@ -603,9 +626,9 @@ const CP = (() => {
     if (!S.operator){ S.operator = $('f-name').value.trim() || 'Example'; }
     if (!S.sel) S.sel = CP.nextDraw(now(), S.cutoff);
     const d = cur(); if (d.sent) { toast('This draw is already sent. Pick another draw first.'); return; }
-    let h = 8, m = 5;
-    for (const [n,b,mg,s] of CP.EXAMPLE){ d.plays.push({n, b, m:mg, s, t:CP.pad(h)+':'+CP.pad(m)}); m += 1; }
-    save(); toast('Example loaded: 22 plays'); show('plays');
+    let h = 8, m = 5, added = 0;
+    for (const [n,b,mg,s] of CP.EXAMPLE){ if (CP.overLimit(d.plays, {n, b, m:mg, s}).length) continue; d.plays.push({n, b, m:mg, s, t:CP.pad(h)+':'+CP.pad(m)}); m += 1; added++; }
+    save(); toast('Example loaded: '+added+' plays'); show('plays');
   });
   let wipeArmed = false;
   $('btn-wipe').addEventListener('click', () => {
